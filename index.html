@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>글로벌 항만 혼잡도 대시보드</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1a2230;--mu:#667085;--bd:#e3e6ec;--ok:#1a9d6b;--wa:#e0a100;--hi:#d92d20;--na:#98a2b3;--ac:#1d5fd1;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#10141b;--card:#181e28;--tx:#e8ecf3;--mu:#98a2b3;--bd:#2a3242;--ok:#3ccf96;--wa:#f5c542;--hi:#ff6b5e;--ac:#6ea0ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+main{max-width:1200px;margin:0 auto;padding:18px 14px 40px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mu);font-size:13px}
+#alert{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--hi) 14%,var(--card));border:1px solid var(--hi);font-size:14px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+.tabs button{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:6px 12px;border-radius:99px;cursor:pointer;font:inherit;font-size:13px}
+.tabs button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(280px,1fr);gap:12px}
+@media(max-width:800px){.layout{grid-template-columns:1fr}}
+#map{height:560px;border-radius:12px;border:1px solid var(--bd)}
+.side{display:flex;flex-direction:column;gap:12px}
+.box{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px}
+.big{font-size:40px;font-weight:700;line-height:1.1}
+.row{display:flex;justify-content:space-between;border-top:1px solid var(--bd);padding:6px 0;font-size:13px}
+.row span:first-child{color:var(--mu)}
+.list{max-height:230px;overflow:auto}
+.li{display:flex;justify-content:space-between;padding:5px 4px;cursor:pointer;border-radius:6px;font-size:14px}
+.li:hover,.li.sel{background:var(--bg)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.note{color:var(--mu);font-size:12px;margin-top:16px;line-height:1.6}
+</style>
+</head>
+<body>
+<main>
+<h1>🚢 글로벌 항만 혼잡도 대시보드</h1>
+<div class="sub">활동지수 = 최근 7일 평균 입출항 ÷ 60일 평균 × 100 · 마지막 수집: <span id="upd">-</span></div>
+<div id="alert" hidden></div>
+<div class="tabs" id="tabs"></div>
+<div class="layout">
+  <div id="map"></div>
+  <div class="side">
+    <div class="box" id="det">항만을 선택하세요.</div>
+    <div class="box list" id="list"></div>
+  </div>
+</div>
+<div class="note">지수 100=평소, 115 이상=혼잡, 100~115=주의, 미만=원활. 입출항 척수 기반 대리지표이며 정박 선박 수는 AIS(AISStream) 집계입니다. 출처: IMF PortWatch, AISStream.io, © OpenStreetMap contributors.</div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const st=v=>v==null?["데이터 없음","var(--na)","#98a2b3"]:v>=115?["혼잡","var(--hi)","#d92d20"]:v>=100?["주의","var(--wa)","#e0a100"]:["원활","var(--ok)","#1a9d6b"];
+let ports=[],data={ports:{}},cur="전체",sel=null,mk={};
+const map=L.map("map",{worldCopyJump:true}).setView([28,118],4);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:12,attribution:"© OpenStreetMap contributors"}).addTo(map);
+const get=q=>data.ports[q]||{};
+function spark(s){
+  if(!s||s.length<2)return "<small>추이 데이터 없음</small>";
+  const mn=Math.min(...s),mx=Math.max(...s),W=280,H=60,r=mx-mn||1;
+  const pts=s.map((v,i)=>(i/(s.length-1)*W).toFixed(1)+","+(H-4-(v-mn)/r*(H-8)).toFixed(1)).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="60"><polyline points="${pts}" fill="none" stroke="var(--ac)" stroke-width="2"/></svg><div class="row"><span>최저 ${mn}</span><span>최고 ${mx}</span></div>`;
+}
+function detail(){
+  const p=ports.find(x=>x.q===sel);if(!p)return;
+  const d=get(p.q),s=st(d.idx),days=Object.entries(d.aisDaily||{}).slice(-7).map(e=>e[1]).join(" · ");
+  $("det").innerHTML=`<h2 style="margin:0">${p.n}</h2><small style="color:var(--mu)">${p.r} · ${p.q}</small>
+  <div class="big" style="color:${s[1]};margin-top:6px">${d.idx??"-"}</div><div style="color:${s[1]};font-weight:600">${s[0]}</div>
+  <div style="margin:10px 0 2px;font-size:13px;color:var(--mu)">입출항 30일 추이 (7일 이동평균, 척/일)</div>${spark(d.series)}
+  <div class="row"><span>정박·대기 선박</span><span>${d.anchored==null?"—":d.anchored+"척 (관측 "+d.total+")"}</span></div>
+  <div class="row"><span>일별 최대 정박(최근 7일)</span><span>${days||"—"}</span></div>`;
+}
+function render(){
+  const L2=ports.filter(p=>cur==="전체"||p.r===cur);
+  if(!L2.find(p=>p.q===sel)&&L2.length)sel=L2[0].q;
+  ports.forEach(p=>{const m=mk[p.q];if(!m)return;const on=L2.includes(p);
+    m.setStyle({fillColor:st(get(p.q).idx)[2],radius:p.q===sel?13:9,opacity:on?1:.25,fillOpacity:on?.9:.2});});
+  $("list").innerHTML=L2.slice().sort((a,b)=>(get(b.q).idx??-1)-(get(a.q).idx??-1)).map(p=>{const s=st(get(p.q).idx);
+    return `<div class="li${p.q===sel?" sel":""}" data-q="${p.q}"><span><i class="dot" style="background:${s[1]}"></i>${p.n}</span><b>${get(p.q).idx??"-"}</b></div>`}).join("");
+  $("tabs").innerHTML=["전체",...new Set(ports.map(p=>p.r))].map(r=>`<button class="${r===cur?"on":""}" data-r="${r}">${r}</button>`).join("");
+  detail();
+}
+function fit(){const b=L.latLngBounds(ports.filter(p=>cur==="전체"||p.r===cur).map(p=>[p.lat,p.lon]));map.fitBounds(b,{padding:[40,40],maxZoom:7});}
+document.addEventListener("click",e=>{
+  const t=e.target.closest("[data-r],[data-q]");if(!t)return;
+  if(t.dataset.r){cur=t.dataset.r;fit()}else{sel=t.dataset.q;const p=ports.find(x=>x.q===sel);map.panTo([p.lat,p.lon])}
+  render();
+});
+(async()=>{
+  ports=await (await fetch("ports.json")).json();
+  try{data=await (await fetch("data.json?"+Date.now())).json()}catch(e){}
+  ports.forEach(p=>{
+    mk[p.q]=L.circleMarker([p.lat,p.lon],{color:"#fff",weight:2}).addTo(map).bindTooltip(p.n)
+      .on("click",()=>{sel=p.q;render()});
+  });
+  $("upd").textContent=data.updated?new Date(data.updated).toLocaleString("ko-KR"):"데이터 없음 (collect.js 실행 필요)";
+  const a=data.alerts||[];
+  if(a.length){$("alert").hidden=false;$("alert").textContent="⚠️ 혼잡 항만: "+a.map(x=>`${x.n}(${x.idx})`).join(", ")}
+  sel="Shanghai";fit();render();
+})();
+</script>
+</body>
+</html>
